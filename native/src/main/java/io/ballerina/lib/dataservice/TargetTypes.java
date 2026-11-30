@@ -51,7 +51,8 @@ public final class TargetTypes {
     private static final BString RELATIONS = StringUtils.fromString("relations");
     private static final BString TARGET = StringUtils.fromString("target");
     private static final BString TARGET_FIELDS = StringUtils.fromString("targetFields");
-    private static final String ANONYMOUS_PREFIX = "$anon$";
+    // `ballerinax/persist.sql` tells the types built here by this prefix and creates their values itself.
+    private static final String TYPE_PREFIX = "$anon$DataserviceDynamicRec$";
 
     private TargetTypes() {
     }
@@ -126,7 +127,7 @@ public final class TargetTypes {
         related.forEach((name, field) -> shape.add(name + ":" + field.getFieldType().getName()));
         selected.putAll(related);
         // The runtime caches array types by the name of their member type, so the name tells the fields apart.
-        return TypeCreator.createRecordType(ANONYMOUS_PREFIX + type.getName() + "$" + String.join(",", shape),
+        return TypeCreator.createRecordType(TYPE_PREFIX + type.getName() + "$" + String.join(",", shape),
                 type.getPackage(), type.getFlags(), selected, null, true, type.getTypeFlags());
     }
 }
