@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- [Read only the fields named in `fields`, and the to-one relations they name in the same statement](https://github.com/ballerina-platform/ballerina-library/issues/TBD)
+
 ## [0.1.0] - 2026-11-20
 
 ### Added

@@ -513,3 +513,154 @@ function testCheckFieldsWithRelations() {
         message: "The field 'department' of the entity 'Employee' cannot be used in 'fields'."
     });
 }
+
+type DepartmentOptionalized record {|
+    int id?;
+    string name?;
+    decimal budget?;
+|};
+
+type EmployeeOptionalized record {|
+    int id?;
+    string name?;
+    int? departmentId?;
+|};
+
+type EmployeeWithRelations record {|
+    *EmployeeOptionalized;
+    DepartmentOptionalized department?;
+|};
+
+type DepartmentWithRelations record {|
+    *DepartmentOptionalized;
+    EmployeeOptionalized[] employees?;
+|};
+
+type EmployeeWithBadge record {|
+    *EmployeeOptionalized;
+    record {|int id?; string code?; int employeeId?;|} badge?;
+|};
+
+isolated function isOfType(anydata value, typedesc<anydata> 'type) returns boolean => value.ensureType('type) !is error;
+
+@test:Config
+function testTargetTypeOfFields() {
+    typedesc<EmployeeWithRelations> targetType = toTargetType(employeeWithDepartment, ["name"], EmployeeWithRelations);
+    record {|int id?; string name?;|} selected = {id: 4, name: "Ann"};
+    test:assertTrue(isOfType(selected, targetType));
+    record {|int? departmentId?;|} foreignKey = {departmentId: 2};
+    test:assertFalse(isOfType(foreignKey, targetType));
+    record {|DepartmentOptionalized department?;|} related = {department: {id: 2}};
+    test:assertFalse(isOfType(related, targetType));
+
+    record {|int id?;|} key = {id: 4};
+    test:assertTrue(isOfType(key, toTargetType(employeeWithDepartment, ["departmentId"], EmployeeWithRelations)));
+    test:assertTrue(isOfType(foreignKey, toTargetType(employeeWithDepartment, ["departmentId"], EmployeeWithRelations)));
+    test:assertFalse(isOfType(selected, toTargetType(employeeWithDepartment, ["departmentId"], EmployeeWithRelations)));
+}
+
+@test:Config
+function testTargetTypeOfToOneRelation() {
+    typedesc<EmployeeWithRelations> targetType =
+        toTargetType(employeeWithDepartment, ["department.name"], EmployeeWithRelations);
+    record {|int id?; int? departmentId?; record {|int id?; string name?;|} department?;|} selected =
+        {id: 4, departmentId: 2, department: {id: 2, name: "Research"}};
+    test:assertTrue(isOfType(selected, targetType));
+    record {|string name?;|} name = {name: "Ann"};
+    test:assertFalse(isOfType(name, targetType));
+    record {|record {|decimal budget?;|} department?;|} unnamed = {department: {budget: 1d}};
+    test:assertFalse(isOfType(unnamed, targetType));
+
+    targetType = toTargetType(employeeWithDepartment, ["name", "department"], EmployeeWithRelations);
+    record {|string name?; record {|int id?; string name?;|} department?;|} whole =
+        {name: "Ann", department: {id: 2, name: "Research"}};
+    test:assertTrue(isOfType(whole, targetType));
+    // `budget` is not a field of the entity description, so naming the relation does not read it.
+    test:assertFalse(isOfType(unnamed, targetType));
+}
+
+@test:Config
+function testTargetTypeOfToOneRelationWithoutForeignKey() {
+    Entity badge = {
+        name: "Badge",
+        collection: "badges",
+        'resource: "badges",
+        datastore: H2,
+        fields: [
+            {name: "id", column: "id", 'type: INT, key: true},
+            {name: "code", column: "code", 'type: STRING},
+            {name: "employeeId", column: "employeeId", 'type: INT}
+        ]
+    };
+    Entity employee = {
+        name: "Employee",
+        collection: "employees",
+        'resource: "employees",
+        datastore: H2,
+        fields: employeeOwn.fields,
+        relations: [{'field: "badge", many: false, fields: ["id"], targetFields: ["employeeId"], target: badge}]
+    };
+    typedesc<record {}> targetType = toTargetType(employee, ["badge.code"], EmployeeWithBadge);
+    record {|int id?; record {|int id?; string code?; int employeeId?;|} badge?;|} selected =
+        {id: 4, badge: {id: 7, code: "B7", employeeId: 4}};
+    test:assertTrue(isOfType(selected, targetType));
+    test:assertEquals(toPartial(selected, employee, ["badge.code"]), {id: 4, badge: {id: 7, code: "B7"}});
+    test:assertEquals(toPartial({"id": 5}, employee, ["badge.code"]), {id: 5, badge: ()});
+}
+
+@test:Config
+function testTargetTypeLeavesOutToManyRelation() {
+    typedesc<DepartmentWithRelations> targetType =
+        toTargetType(departmentWithEmployees, ["name", "employees", "employees.name"], DepartmentWithRelations);
+    record {|int id?; string name?;|} selected = {id: 2, name: "Research"};
+    test:assertTrue(isOfType(selected, targetType));
+    record {|EmployeeOptionalized[] employees?;|} related = {employees: []};
+    test:assertFalse(isOfType(related, targetType));
+}
+
+@test:Config
+function testToPartial() {
+    record {} employee = {
+        "id": 1,
+        "name": "Ann",
+        "email": (),
+        "hiredOn": <time:Date>{year: 2024, month: 1, day: 2},
+        "status": "ACTIVE",
+        "photo": <byte[]>[1, 2]
+    };
+    test:assertEquals(toPartial(employee, employeeEntity(), ["photo", "hiredOn", "email"]),
+        {id: 1, email: (), hiredOn: "2024-01-02", photo: "AQI="});
+    test:assertEquals(toPartial(employee, employeeEntity(), ["rate"]), {id: 1});
+
+    Entity event = {
+        name: "Event",
+        collection: "events",
+        'resource: "events",
+        datastore: H2,
+        fields: [
+            {name: "startsAt", column: "startsAt", 'type: TIME_OF_DAY, key: true},
+            {name: "heldOn", column: "heldOn", 'type: CIVIL},
+            {name: "loggedAt", column: "loggedAt", 'type: UTC, nullable: true}
+        ]
+    };
+    record {} row = {
+        "startsAt": <time:TimeOfDay>{hour: 10, minute: 15, second: 30},
+        "heldOn": <time:Civil>{year: 2024, month: 1, day: 2, hour: 10, minute: 15, second: 30},
+        "loggedAt": <time:Utc>[1704190530, 0]
+    };
+    test:assertEquals(toPartial(row, event, ["heldOn", "loggedAt"]),
+        {startsAt: "10:15:30", heldOn: "2024-01-02T10:15:30", loggedAt: "2024-01-02T10:15:30Z"});
+}
+
+@test:Config
+function testToPartialWithToOneRelation() {
+    record {} employee = {"id": 4, "name": "Ann", "departmentId": 2, "department": {"id": 2, "name": "Research"}};
+    test:assertEquals(toPartial(employee, employeeWithDepartment, ["name", "department.name"]),
+        {id: 4, name: "Ann", department: {id: 2, name: "Research"}});
+    test:assertEquals(toPartial(employee, employeeWithDepartment, ["department"]),
+        {id: 4, department: {id: 2, name: "Research"}});
+    test:assertEquals(toPartial({"id": 5, "departmentId": ()}, employeeWithDepartment, ["department.name"]),
+        {id: 5, department: ()});
+    test:assertEquals(toPartial({"id": 2, "name": "Research"}, departmentWithEmployees, ["name", "employees"]),
+        {id: 2, name: "Research"});
+}

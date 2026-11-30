@@ -3,7 +3,7 @@
 _Owners_: @niveathika  
 _Reviewers_: @daneshk  
 _Created_: 2026/10/22  
-_Updated_: 2026/11/05  
+_Updated_: 2026/11/30  
 _Edition_: Swan Lake
 
 ## Introduction
@@ -381,14 +381,16 @@ For example, the filter `{"hiredOn": {"gte": "2024-01-01"}, "name": {"startsWith
 ### 8.5. Fields
 
 1. `checkFields` validates the `fields` option of a read against the entity description. Empty names are ignored. When relations are allowed, which is the default, `fields` can also name a relation, which includes the whole related record, or a field of the related entity as `<relation>.<field>`. A relation of the related entity, such as `department.employees`, cannot be named.
-2. `selectFields` keeps the key fields and the named fields of a record, in model order. A record is read in full and then reduced with `selectFields`.
+2. `toTargetType` builds the persist target type of a read that names its fields, from the persist type of the entity that has every field optional. The type holds the key fields and the named fields, and for each to-one relation that `fields` names, a record type with the key fields and the named fields of the related entity, or every field when the relation is named alone. The persist client then reads only those columns, and the to-one relations in the same statement. The type also holds the fields that link a to-one relation it reads, on both entities, which the persist client uses to tell that a record has no related record. A to-many relation is left out of the type, and so is a field that is not in the entity description.
+3. `toPartial` converts a record read with that type to its JSON form: the key fields and the named fields in model order, each in the string form of [6](#6-value-conversions) when its type has one, followed by each to-one relation that `fields` names, which is nil when the record has no related record.
+4. `selectFields` keeps the key fields and the named fields of a record that was read in full, in model order.
 
 ### 8.6. Relations
 
 1. **Get related:** `toRelatedQuery` reads the records related to a record, given the record's link fields: the foreign key on the owning side, or the key on the other side. It takes the query options of [8.3](#83-query-options) on the related entity, and its errors name the related entity. A link with a nil value matches no record.
 2. **Empty to-one:** `toRelatedNotFoundError` returns the `NOT_FOUND` error body `The record with the key '<key>' of the entity '<Entity>' has no '<relation>'.`, where `<key>` is the key text.
 3. **Relations in `fields`:** `isIncluded` tells whether `fields` names a relation.
-    1. For a to-one relation, `toIncludeQuery` reads the related records of a whole page with one query whose filter is `anyOf` their links, and `attachOne` adds each record's related record to its reduced record, or nil when there is none.
+    1. A to-one relation is read with the record itself, through the target type of [8.5](#85-fields). For records that were read in full, `toIncludeQuery` reads the related records of a whole page with one query whose filter is `anyOf` their links, and `attachOne` adds each record's related record to its reduced record, or nil when there is none.
     2. For a to-many relation, `toIncludeQuery` reads the related records of one record, the page size plus one in key order. `trimToPage` cuts them to the page, and `attachMany` adds them as `{"items": [...], "hasMore": ...}`.
     3. The related records are reduced to the `<relation>.<field>` names, or kept whole when the relation is named alone.
 4. **Composite links** match as `OR` over the link tuples.

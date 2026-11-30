@@ -43,11 +43,13 @@ plugins {
 rootProject.name = 'module-ballerina-dataservice'
 
 include ':checkstyle'
+include ':dataservice-native'
 include ':dataservice-compiler-plugin'
 include ':dataservice-ballerina'
 include ':dataservice-compiler-plugin-tests'
 
 project(':checkstyle').projectDir = file("build-config${File.separator}checkstyle")
+project(':dataservice-native').projectDir = file('native')
 project(':dataservice-compiler-plugin').projectDir = file('compiler-plugin')
 project(':dataservice-ballerina').projectDir = file('ballerina')
 project(':dataservice-compiler-plugin-tests').projectDir = file('compiler-plugin-tests')

@@ -14,8 +14,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+import ballerina/jballerina.java;
 import ballerina/lang.regexp;
 import ballerina/sql;
+import ballerina/time;
 
 final regexp:RegExp BACKTICK = re `\u{60}`;
 final regexp:RegExp CLOSING_BRACKET = re `\]`;
@@ -369,6 +371,67 @@ public isolated function selectFields(map<anydata> value, Entity entity, string[
         }
     }
     return narrowed;
+}
+
+# Builds the persist target type that reads only the fields named in `fields`, with the key fields and the to-one
+# relations it names.
+#
+# + entity - The entity to read
+# + fields - The field names to return
+# + targetType - The persist type of the entity that has every field optional
+# + return - The type to pass to the persist client as its target type
+public isolated function toTargetType(Entity entity, string[] fields, typedesc<record {}> targetType)
+        returns typedesc<targetType> = @java:Method {
+    'class: "io.ballerina.lib.dataservice.TargetTypes"
+} external;
+
+# Converts a record read with the type that `toTargetType` builds to its narrowed JSON form.
+#
+# + row - The record
+# + entity - The entity of the record
+# + fields - The field names to return
+# + return - The key fields and the named fields, with each to-one relation named, or nil when it has none
+public isolated function toPartial(record {} row, Entity entity, string[] fields) returns map<anydata> {
+    map<anydata> partial = toJsonFields(row, entity, fields);
+    foreach Relation relation in entity.relations {
+        if !relation.many && isIncluded(fields, relation.'field) {
+            anydata related = row[relation.'field];
+            partial[relation.'field] = related is record {}
+                ? toJsonFields(related, relation.target, relatedFields(relation, fields)) : ();
+        }
+    }
+    return partial;
+}
+
+isolated function toJsonFields(record {} row, Entity entity, string[] fields) returns map<anydata> {
+    map<anydata> narrowed = {};
+    foreach Field 'field in entity.fields {
+        if ('field.key || fields.indexOf('field.name) !is ()) && row.hasKey('field.name) {
+            narrowed['field.name] = toJsonValue('field, row['field.name]);
+        }
+    }
+    return narrowed;
+}
+
+isolated function toJsonValue(Field 'field, anydata value) returns anydata {
+    match 'field.'type {
+        BYTES => {
+            return value is byte[] ? bytesToString(value) : value;
+        }
+        DATE => {
+            return value is time:Date ? dateToString(value) : value;
+        }
+        TIME_OF_DAY => {
+            return value is time:TimeOfDay ? timeOfDayToString(value) : value;
+        }
+        CIVIL => {
+            return value is time:Civil ? civilToString(value) : value;
+        }
+        UTC => {
+            return value is time:Utc ? utcToString(value) : value;
+        }
+    }
+    return value;
 }
 
 isolated function indexByKey(map<anydata>[] rows, string[] names) returns map<map<anydata>> {
