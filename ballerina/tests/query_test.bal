@@ -664,3 +664,86 @@ function testToPartialWithToOneRelation() {
     test:assertEquals(toPartial({"id": 2, "name": "Research"}, departmentWithEmployees, ["name", "employees"]),
         {id: 2, name: "Research"});
 }
+
+@test:Config
+function testPageIncludeQuery() {
+    Query query = toPageIncludeQuery(departmentWithEmployees, "employees", [{id: 2}, {id: 3}], pages);
+    test:assertEquals(sqlText(query.whereClause), "EXISTS (SELECT 1 FROM (SELECT \"$ranked\".\"id\" AS \"id\", " +
+            "ROW_NUMBER() OVER (PARTITION BY \"$ranked\".\"department_id\" ORDER BY \"$ranked\".\"id\" ASC) " +
+            "AS \"$rank\" FROM \"Employee\" AS \"$ranked\" WHERE \"$ranked\".\"department_id\" IN (?, ?)) " +
+            "AS \"$page\" WHERE \"$page\".\"$rank\" <= ? AND \"$page\".\"id\" = \"Employee\".\"id\")");
+    test:assertEquals(query.whereClause.insertions, [2, 3, 101]);
+    test:assertEquals(sqlText(query.orderByClause), "\"Employee\".\"id\" ASC");
+    test:assertEquals(sqlText(query.limitClause), "");
+    test:assertEquals(query.size, 100);
+
+    query = toPageIncludeQuery(departmentWithEmployees, "employees", [], pages);
+    test:assertTrue(sqlText(query.whereClause).includes("AS \"$ranked\" WHERE 1 = 0) AS \"$page\""));
+}
+
+@test:Config
+function testPageIncludeQueryWithCompositeLink() {
+    Query query = toPageIncludeQuery(projectWithAssignments, "notes", [{projectCode: "P1", seq: 2}], pages);
+    test:assertEquals(sqlText(query.whereClause), "EXISTS (SELECT 1 FROM (SELECT \"$ranked\".\"id\" AS \"id\", " +
+            "ROW_NUMBER() OVER (PARTITION BY \"$ranked\".\"code\", \"$ranked\".\"seq\" ORDER BY \"$ranked\".\"id\" ASC) " +
+            "AS \"$rank\" FROM \"Note\" AS \"$ranked\" WHERE ((\"$ranked\".\"code\" = ? AND \"$ranked\".\"seq\" = ?))) " +
+            "AS \"$page\" WHERE \"$page\".\"$rank\" <= ? AND \"$page\".\"id\" = \"Note\".\"id\")");
+    test:assertEquals(query.whereClause.insertions, ["P1", 2, 101]);
+}
+
+@test:Config
+function testPageIncludeQueryNamesTheTable() {
+    Entity department = {
+        name: "Department",
+        collection: "departments",
+        'resource: "departments",
+        datastore: MSSQL,
+        fields: departmentOwn.fields,
+        relations: [
+            {
+                'field: "employees",
+                many: true,
+                fields: ["id"],
+                targetFields: ["departmentId"],
+                target: {
+                    name: "Employee",
+                    collection: "employees",
+                    'resource: "employees",
+                    datastore: MSSQL,
+                    fields: employeeOwn.fields,
+                    'table: "emp",
+                    schema: "hr"
+                }
+            }
+        ]
+    };
+    Query query = toPageIncludeQuery(department, "employees", [{id: 2}], pages);
+    test:assertEquals(sqlText(query.whereClause), "EXISTS (SELECT 1 FROM (SELECT [$ranked].[id] AS [id], " +
+            "ROW_NUMBER() OVER (PARTITION BY [$ranked].[department_id] ORDER BY [$ranked].[id] ASC) AS [$rank] " +
+            "FROM hr.[emp] AS [$ranked] WHERE [$ranked].[department_id] IN (?)) AS [$page] " +
+            "WHERE [$page].[$rank] <= ? AND [$page].[id] = [Employee].[id])");
+}
+
+@test:Config
+function testAttachManyToPage() {
+    Query query = toPageIncludeQuery(departmentWithEmployees, "employees", [], {size: 2, maxSize: 10});
+    map<anydata>[] partials = [{id: 2}, {id: 3}, {id: 4}];
+    map<anydata>[] related = [
+        {id: 4, name: "Ann", departmentId: 2},
+        {id: 5, name: "Bob", departmentId: 3},
+        {id: 6, name: "Cy", departmentId: 2},
+        {id: 7, name: "Di", departmentId: 2}
+    ];
+    attachManyToPage(partials, departmentWithEmployees, "employees", related, query, ["employees.name"]);
+    test:assertEquals(partials, [
+        {id: 2, employees: {items: [{id: 4, name: "Ann"}, {id: 6, name: "Cy"}], hasMore: true}},
+        {id: 3, employees: {items: [{id: 5, name: "Bob"}], hasMore: false}},
+        {id: 4, employees: {items: [], hasMore: false}}
+    ]);
+
+    partials = [{id: 1.5d}];
+    attachManyToPage(partials, departmentWithEmployees, "employees", [{id: 4, name: "Ann", departmentId: 1.50d}],
+            query, ["employees"]);
+    test:assertEquals(partials,
+        [{id: 1.5d, employees: {items: [{id: 4, name: "Ann", departmentId: 1.50d}], hasMore: false}}]);
+}

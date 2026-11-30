@@ -335,6 +335,8 @@ public type Entity readonly & record {|
     Datastore datastore;
     Field[] fields;
     Relation[] relations = [];
+    string 'table?;
+    string? schema = ();
 |};
 
 public type Relation record {|
@@ -349,6 +351,7 @@ public type Relation record {|
 1. `name` is the entity name, which the persist SQL client also uses as the table alias. `collection` is the entity's collection name in the service, such as `projectAssignments`, and `'resource` is its persist resource name, such as `projectassignments`.
 2. `fields` holds, in model order, the fields that callers can see. A field with the `Internal` rule is left out, so no query option can use it. `column` is the field's column name.
 3. `relations` holds the relations that callers can read: those whose related entity is also read by the service and that no `Internal` rule hides. `fields` and `targetFields` pair the link fields of the two entities. `many` is `true` for a to-many relation. `target` describes the related entity with its own fields and no relations, so every read is one hop.
+4. `'table` is the table of the entity, given when it is not named after the entity. `schema` is the schema of the table, given when the table is not in the default schema of the connection; it is written before the table name as it is, as the persist SQL client writes it. `toPageIncludeQuery` reads the table by them.
 
 ### 8.3. Query options
 
@@ -391,10 +394,11 @@ For example, the filter `{"hiredOn": {"gte": "2024-01-01"}, "name": {"startsWith
 2. **Empty to-one:** `toRelatedNotFoundError` returns the `NOT_FOUND` error body `The record with the key '<key>' of the entity '<Entity>' has no '<relation>'.`, where `<key>` is the key text.
 3. **Relations in `fields`:** `isIncluded` tells whether `fields` names a relation.
     1. A to-one relation is read with the record itself, through the target type of [8.5](#85-fields). For records that were read in full, `toIncludeQuery` reads the related records of a whole page with one query whose filter is `anyOf` their links, and `attachOne` adds each record's related record to its reduced record, or nil when there is none.
-    2. For a to-many relation, `toIncludeQuery` reads the related records of one record, the page size plus one in key order. `trimToPage` cuts them to the page, and `attachMany` adds them as `{"items": [...], "hasMore": ...}`.
-    3. The related records are reduced to the `<relation>.<field>` names, or kept whole when the relation is named alone.
+    2. For a to-many relation of one record, `toIncludeQuery` reads its related records, the page size plus one in key order. `trimToPage` cuts them to the page, and `attachMany` adds them as `{"items": [...], "hasMore": ...}`.
+    3. For a to-many relation of a page of records, `toPageIncludeQuery` reads the related records of every record with one query, in key order: for each record, the page size plus one in key order. Its filter ranks the related records of each link with `ROW_NUMBER() OVER (PARTITION BY <link columns> ORDER BY <key columns>)` in a derived table over the related entity's table, and keeps a record whose rank is at most the page size plus one. `attachManyToPage` groups the records by link and adds to each record its own, cut to the page, as `{"items": [...], "hasMore": ...}`; a record without related records gets an empty list. The query needs window functions, which MySQL has from 8.0.
+    4. The related records are reduced to the `<relation>.<field>` names, or kept whole when the relation is named alone.
 4. **Composite links** match as `OR` over the link tuples.
-5. **Matching:** `orderByKeys`, `attachOne` and `attachMany` match records to keys and links by exact value. A string key or foreign key must therefore be stored as the database returns it, so a column whose collation ignores case, or a `CHAR` column that pads its values, is not supported as a key or a foreign key.
+5. **Matching:** `orderByKeys`, `attachOne` and `attachManyToPage` match records to keys and links by exact value. A string key or foreign key must therefore be stored as the database returns it, so a column whose collation ignores case, or a `CHAR` column that pads its values, is not supported as a key or a foreign key.
 
 ### 8.7. Errors
 

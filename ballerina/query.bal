@@ -25,6 +25,10 @@ final regexp:RegExp DOUBLE_QUOTE = re `"`;
 final regexp:RegExp LIKE_SPECIAL = re `[!%_]`;
 final regexp:RegExp MSSQL_LIKE_SPECIAL = re `[!%_\[]`;
 
+const RANKED = "$ranked";
+const RANK = "$rank";
+const PAGE = "$page";
+
 # The SQL datastore of an entity.
 public enum Datastore {
     MYSQL,
@@ -73,6 +77,8 @@ public type Field record {|
 # + datastore - The datastore of the entity
 # + fields - The fields that callers can see, in model order
 # + relations - The relations that callers can read
+# + table - The table of the entity, when it is not named after the entity
+# + schema - The schema of the table, when it is not the default schema of the connection
 public type Entity readonly & record {|
     string name;
     string collection;
@@ -80,6 +86,8 @@ public type Entity readonly & record {|
     Datastore datastore;
     Field[] fields;
     Relation[] relations = [];
+    string 'table?;
+    string? schema = ();
 |};
 
 # A relation of an entity that callers can read.
@@ -273,6 +281,57 @@ public isolated function toIncludeQuery(Entity entity, string relation, map<anyd
     };
 }
 
+# Builds the query that reads the related records of a to-many relation named in `fields` for every record of a
+# page: for each record, one more than `config.size` in key order.
+#
+# + entity - The entity of the records
+# + relation - The relation field
+# + sources - The records, holding at least the fields that link the relation
+# + config - The page sizes of the data service
+# + return - The query
+public isolated function toPageIncludeQuery(Entity entity, string relation, map<anydata>[] sources, PageConfig config)
+        returns Query {
+    Relation related = relationOf(entity, relation);
+    Entity target = related.target;
+    Datastore datastore = target.datastore;
+    Entity ranked = {
+        name: RANKED,
+        collection: target.collection,
+        'resource: target.'resource,
+        datastore,
+        fields: target.fields
+    };
+    string page = quote(datastore, PAGE);
+    string rank = quote(datastore, RANK);
+    string[] keys = [];
+    string[] matches = [];
+    foreach Field 'field in target.fields {
+        if 'field.key {
+            string column = quote(datastore, 'field.column);
+            keys.push(string `${columnName(ranked, 'field)} AS ${column}`);
+            matches.push(string `${page}.${column} = ${columnName(target, 'field)}`);
+        }
+    }
+    string[] links = from string name in related.targetFields
+        select columnName(ranked, <Field>findField(target, name));
+    // A window function cannot be used in a `WHERE` clause, so the rows are ranked in a derived table.
+    sql:ParameterizedQuery whereClause = sql:queryConcat(
+            text(string `EXISTS (SELECT 1 FROM (SELECT ${string:'join(", ", ...keys)}, ROW_NUMBER() OVER (PARTITION BY ${
+                string:'join(", ", ...links)} ORDER BY ${string:'join(", ", ...keyOrderTerms(ranked, []))}) AS ${
+                rank} FROM ${tableName(target)} AS ${quote(datastore, RANKED)} WHERE `),
+            filterSql(ranked, linkFilter(related, sources)),
+            text(string `) AS ${page} WHERE ${page}.${rank} <= `),
+            `${config.size + 1}`,
+            text(string ` AND ${string:'join(" AND ", ...matches)})`));
+    return {
+        whereClause,
+        orderByClause: keyOrderClause(target),
+        limitClause: ``,
+        offsetClause: ``,
+        size: config.size
+    };
+}
+
 # Tells whether `fields` names a relation, alone or with its fields.
 #
 # + fields - The field names to return
@@ -317,6 +376,46 @@ public isolated function attachMany(map<anydata> partial, Entity entity, string 
         items: from map<anydata> row in related select selectFields(row, rel.target, names),
         hasMore
     };
+}
+
+# Adds the related records of a to-many relation to each narrowed record of a page, as a list with `hasMore`.
+#
+# + partials - The narrowed records, which are changed in place
+# + entity - The entity of the records
+# + relation - The relation field
+# + related - The records that `toPageIncludeQuery` read
+# + query - The query that read them
+# + fields - The field names to return
+public isolated function attachManyToPage(map<anydata>[] partials, Entity entity, string relation,
+        map<anydata>[] related, Query query, string[] fields) {
+    Relation rel = relationOf(entity, relation);
+    string[] names = relatedFields(rel, fields);
+    map<map<anydata>[]> groups = {};
+    foreach map<anydata> row in related {
+        string link = keyValues(row, rel.targetFields).toBalString();
+        map<anydata>[]? group = groups[link];
+        if group is () {
+            groups[link] = [row];
+        } else {
+            group.push(row);
+        }
+    }
+    foreach map<anydata> partial in partials {
+        anydata[] link = keyValues(partial, rel.fields);
+        map<anydata>[] rows = groups[link.toBalString()] ?: [];
+        // `==` also matches a float or decimal written differently, such as `1.5d` and `1.50d`.
+        if rows.length() == 0 && link.some(value => value is float|decimal) {
+            rows = from map<anydata> row in related
+                where keyValues(row, rel.targetFields) == link
+                select row;
+        }
+        boolean hasMore = rows.length() > query.size;
+        partial[rel.'field] = {
+            items: from map<anydata> row in hasMore ? rows.slice(0, query.size) : rows
+                select selectFields(row, rel.target, names),
+            hasMore
+        };
+    }
 }
 
 # Builds the error body for a to-one relation with no related record.
@@ -737,6 +836,12 @@ isolated function orderTerms(Entity entity, Field 'field, boolean reverse) retur
 
 isolated function columnName(Entity entity, Field 'field) returns string =>
     quote(entity.datastore, entity.name) + "." + quote(entity.datastore, 'field.column);
+
+isolated function tableName(Entity entity) returns string {
+    string name = quote(entity.datastore, entity?.'table ?: entity.name);
+    string? schema = entity.schema;
+    return schema is () ? name : string `${schema}.${name}`;
+}
 
 isolated function quote(Datastore datastore, string name) returns string {
     match datastore {
