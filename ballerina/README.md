@@ -1,6 +1,6 @@
 ## Overview
 
-The `ballerina/dataservice` package supports the data services that `bal persist` generates from a persist model. A data service exposes the entities of the model over a protocol such as HTTP, with no hand-written service code.
+A data service exposes the tables of a database as a REST (HTTP) or GraphQL CRUD API, with no hand-written service code. `bal persist` generates it from a persist model, and the `ballerina/dataservice` package supports the generated services.
 
 The package holds the `@dataservice:Expose` annotation, which selects the entities a data service exposes and the actions each allows, and the protocol-neutral runtime that generated services call.
 
@@ -11,7 +11,13 @@ The package holds the `@dataservice:Expose` annotation, which selects the entiti
 - A compiler plugin checks the annotations while the model is edited and when `bal persist` generates
 - A protocol-neutral runtime for filters, sorting, paging, `fields`, relation reads, value conversions and the error body
 
+### When to use
+
+Use a data service when the API is the tables as they are: create, read, update and delete, with filters, sorting, paging, relations and auth scopes. For custom business logic, a response shaped differently from the tables, or an operation that spans entities, write an `http` or `graphql` service that calls the generated persist client instead, as `ballerinax/persist.sql` shows. A service of the same protocol in the same package can attach to the generated `dataserviceListener` under another base path, so both are served on one port.
+
 ## Quick start
+
+For an existing database, `bal persist pull --dataservice http` creates the model from its tables and enables the data service in one step; see `ballerina/tool.persist`. For a new model:
 
 1. Add the persist entry with a data service to the package:
 
