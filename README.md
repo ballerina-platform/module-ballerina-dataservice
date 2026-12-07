@@ -26,7 +26,16 @@ Use a data service when the API is the tables as they are: create, read, update 
 
 ## Quick start
 
-For an existing database, `bal persist pull --dataservice http` creates the model from its tables and enables the data service in one step; see `ballerina/tool.persist`. For a new model:
+For an existing database, `bal persist pull` creates the model from its tables and enables the data service, and `bal build` generates the persist client and the data service into `generated/`:
+
+```bash
+bal persist pull --datastore mysql --host localhost --port 3306 --user root --database db --dataservice http
+bal build
+```
+
+`--datastore` takes `mysql`, `mssql` or `postgresql`. For the other options of the command, see the `bal persist` tool, [`ballerina/tool.persist`](https://central.ballerina.io/ballerina/tool.persist/latest).
+
+For a new model:
 
 1. Add the persist entry with a data service to the package:
 
